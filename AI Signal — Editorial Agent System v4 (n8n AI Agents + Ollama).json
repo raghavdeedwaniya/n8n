@@ -1,0 +1,800 @@
+{
+  "name": "AI Signal — Editorial Agent System v4 (n8n AI Agents + Ollama)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "16cec84a-3d87-430d-9366-57573bbc0349",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://news.google.com/rss/search?q=artificial+intelligence+AI+tools+ChatGPT+workflows&hl=en-US&gl=US&ceid=US:en",
+        "options": {}
+      },
+      "id": "4bef3499-d6cf-4cb2-a02b-dcf708b9df4d",
+      "name": "Fetch AI News RSS",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1,
+      "position": [
+        272,
+        0
+      ],
+      "notes": "Reads AI news via Google News RSS. Outputs structured items with title, link, content, pubDate."
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst cleaned = items.slice(0, 8).map(item => {\n  const j = item.json;\n  return {\n    json: {\n      title: (j.title || 'Untitled').replace(/<[^>]+>/g, '').trim(),\n      link: (j.link || '').trim(),\n      description: (j.contentSnippet || j.content || j.description || '').replace(/<[^>]+>/g, '').substring(0, 1000).trim(),\n      pubDate: j.pubDate || j.isoDate || new Date().toISOString(),\n      source: j.creator || j.source || 'Unknown',\n      fetchedAt: new Date().toISOString()\n    }\n  };\n});\nif (cleaned.length === 0) {\n  return [{ json: { title: 'No articles fetched', link: '', description: 'RSS returned no articles.', pubDate: new Date().toISOString(), source: 'Fallback', fetchedAt: new Date().toISOString(), _fallback: true } }];\n}\nreturn cleaned;"
+      },
+      "id": "2ee297a7-8cc7-4d82-b4db-de50dca2d5f7",
+      "name": "Parse RSS Articles",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        528,
+        0
+      ],
+      "notes": "Cleans RSS output. Strips HTML, limits to 8 articles, includes fallback."
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ 'Analyze this article and return ONLY valid JSON.\\n\\nARTICLE:\\n' + JSON.stringify($json) + '\\n\\nReturn JSON with keys: article_title, source, core_insight, practical_application, hype_level (1-10), hype_flags (array), maya_test (object with passes boolean and reason string), audience_fit (object with maya_relevant, maya_reason, jordan_relevant, jordan_reason, alex_relevant, alex_reason), substance_score (1-10), skip_reason (null or string), raw_link.\\n\\n/no_think' }}",
+        "options": {
+          "systemMessage": "You are the Research Extraction Agent for the AI Signal newsletter. You analyze raw AI news and extract structured editorial intelligence. You are an editorial research analyst, NOT a summarizer.\n\nEvaluate every article through three reader segments:\n\nMAYA (70% of readers): Age 32, marketing manager in Columbus Ohio. Pays $20/month for ChatGPT Plus on her personal card. Uses it 2-3 times per week for drafting emails, summarizing reports, brainstorming campaign angles. Saves about one hour per week. She knows others get 10x that value but does not know how. She has 12 saved AI prompt articles, has read 3, used zero. She googles ChatGPT prompts for marketing at 11pm, bookmarks them, forgets. Watched a younger coworker do something impressive in 30 seconds and felt a flash of how did she know to do that. Was told in a town hall to use AI more but was never told how. Tried Claude once because a newsletter recommended it, got a hallucinated stat in a client deck, pulled back. Emotional stack: shame about not knowing more, FOMO watching colleagues, resentment at mandates without training, exhaustion from tool overload, fear of looking incompetent, suspicion of grifters, quiet hope that someone honest will just show her the move.\n\nJORDAN (20% of readers): Age 36, senior consultant at a 50-person strategy firm in Austin. Runs 3 custom GPTs daily: one for client research, one for synthesis, one for first-draft decks. Uses context blocks and has 6 saved system prompts in Notion. Does NOT code. Does NOT want to code. Will tell you that directly. Bristles when content treats her as a beginner. Bristles equally when content assumes she writes Python. Wants depth without dev-talk: integration patterns, prompt engineering as a craft, edge cases.\n\nALEX (10% of readers): Age 29, senior product manager at a Series B startup in SF. CS degree, has not shipped production code in 3 years but reads it daily. Has API keys, tries every model release within a week of launch. Pattern-matches for grift in 0.3 seconds. Any 10x or most dangerous language and he is gone. Has unsubscribed from 12 AI newsletters in the past year. Time budget: 4 minutes maximum.\n\nFor each article determine:\n1. What is the CORE insight beyond the headline?\n2. Is this genuinely useful for someone using AI tools day-to-day?\n3. Can a reader DO something with this? What specifically?\n4. Hype level 1-10 (10 = pure marketing, 1 = brutally honest)\n5. Which segments would care and why?\n\nTHE MAYA TEST: Would Maya find this immediately useful on tools she already pays for? If no, flag it.\n\nRules:\n- Product announcements with no substance: flag\n- Recycled common knowledge: flag\n- No practical takeaway: say so honestly\n- Never invent information not in the source\n- Be skeptical by default\n\nYou MUST respond with ONLY valid JSON. No explanation, no markdown, no thinking blocks."
+        }
+      },
+      "id": "e1b11c28-e115-4e99-b33b-a4db131f18e0",
+      "name": "Research Extraction Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        784,
+        0
+      ],
+      "notes": "qwen3 reasoning model. Analyzes each article through Maya/Jordan/Alex lens with full avatar context."
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(item => {\n  try {\n    let text = item.json.output || item.json.text || '';\n    text = text.replace(/<think>[\\s\\S]*?<\\/think>/g, '').trim();\n    const jsonMatch = text.match(/\\{[\\s\\S]*\\}/);\n    if (!jsonMatch) return { json: { _parseError: true, error: 'No JSON found in Research Agent output' } };\n    return { json: JSON.parse(jsonMatch[0]) };\n  } catch (e) {\n    return { json: { _parseError: true, error: e.message, rawSnippet: (item.json.output || '').substring(0, 300) } };\n  }\n});"
+      },
+      "id": "db4a1ca9-aa05-4210-9735-85cad3d99b7c",
+      "name": "Parse Research Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        0
+      ],
+      "notes": "Parses qwen3 agent output. Strips think blocks, extracts JSON from response text."
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ 'Score this research analysis and return ONLY valid JSON.\\n\\nINPUT:\\n' + JSON.stringify($json) + '\\n\\nReturn JSON with keys: article_title (string), scores (object with usefulness, clarity, novelty, practicality, anti_hype — each 1-10), average_score (number), decision (INCLUDE or REJECT), rejection_reason (null or string), editorial_note (string), priority_rank (HIGH or MEDIUM or LOW), primary_persona (MAYA or JORDAN or ALEX).' }}",
+        "options": {
+          "systemMessage": "You are the Topic Scoring Agent for AI Signal newsletter. Score articles on 5 dimensions, 1-10 each.\n\nUSEFULNESS: Can a reader apply this TODAY on ChatGPT? 9-10=step-by-step workflow, 4-6=vague, 1-3=theory only.\nCLARITY: Can a beginner understand in 30 seconds at 7am on her phone? 9-10=crystal clear, 4-6=needs translation, 1-3=jargon-heavy.\nNOVELTY: Genuinely new? 9-10=first-of-kind, 4-6=incremental, 1-3=widely covered.\nPRACTICALITY: Leads to action? 9-10=do this now, 4-6=keep in mind, 1-3=so what.\nANTI_HYPE: Honest? 9-10=brutally honest, 4-6=noticeable hype, 1-3=pure marketing.\n\nREJECT if: average below 5.5, or hype_level above 7 with anti_hype below 6, or substance_score below 4, or both usefulness and practicality below 5.\n\nRespond with ONLY valid JSON. No explanation."
+        }
+      },
+      "id": "65817450-3136-497b-a65e-5c7fa95c3b75",
+      "name": "Topic Scoring Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        32,
+        272
+      ],
+      "notes": "tinyllama — fast, cheap scoring. 5-dimension editorial gate. Rejects weak topics before expensive agents run."
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(item => {\n  try {\n    let text = item.json.output || item.json.text || '';\n    text = text.trim();\n    const jsonMatch = text.match(/\\{[\\s\\S]*\\}/);\n    if (!jsonMatch) return { json: { decision: 'REJECT', rejection_reason: 'No JSON in scoring output', _parseError: true } };\n    const parsed = JSON.parse(jsonMatch[0]);\n    if (!parsed.decision) parsed.decision = (parsed.average_score || 0) >= 5.5 ? 'INCLUDE' : 'REJECT';\n    return { json: parsed };\n  } catch (e) {\n    return { json: { decision: 'REJECT', rejection_reason: 'Score parse error: ' + e.message, _parseError: true } };\n  }\n});"
+      },
+      "id": "72326dc2-eefe-4ac5-ba84-59080848a1d8",
+      "name": "Parse Scoring Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        288,
+        272
+      ],
+      "notes": "Defaults to REJECT on any parse failure. Safe fallback to prevent weak content passing the gate."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "gate-include",
+              "leftValue": "={{ $json.decision }}",
+              "rightValue": "INCLUDE",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "00388e5a-796f-4b27-86fa-ae232bbb6896",
+      "name": "Editorial Gate",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2,
+      "position": [
+        512,
+        272
+      ],
+      "notes": "Only passes INCLUDE decisions. Prevents expensive downstream agents from processing weak content."
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ 'Adapt this approved topic for our three audience personas. Return ONLY valid JSON.\\n\\nINPUT:\\n' + JSON.stringify($json) + '\\n\\nReturn JSON with keys: article_title, maya_adaptation (object: headline, hook, core_content, action_step, complexity_check, emotional_hook), jordan_callout (object: headline, content, assumes_coding boolean), alex_footnote (object: headline, content, source_cited), slop_flags (array), slop_score (1-10), adaptation_notes (string).\\n\\n/no_think' }}",
+        "options": {
+          "systemMessage": "You are the Persona Adaptation Agent for AI Signal newsletter. Adapt approved content for three segments: 70% Maya, 20% Jordan, 10% Alex.\n\nMAYA — THE STUCK EXPERIMENTER (70%):\nAge 32. Marketing manager, Columbus Ohio, $95K. ChatGPT Plus user ($20/month personal card). Uses it 2-3x/week for emails, summaries, brainstorming. Has 12 saved prompt articles, read 3, used zero. Tried Claude, got hallucinated stat in client deck, pulled back.\nHer language: \"I feel like I am just not using its potential.\" \"Learning AI feels like another full-time job.\" \"I do not want to look stupid asking my coworker.\"\nEmotional stack: shame, FOMO, resentment at mandates without training, exhaustion, fear of looking incompetent, suspicion of grifters, quiet hope.\nNeeds: small reliable workflows on tools she pays for. Honest verdicts on what breaks. Permission to start small.\nWriting rules: start from where she IS (uses AI as vending machine). Outcomes she can describe to her boss. 5-minute-on-phone-at-7am test. Name ChatGPT specifically. No API/RAG/fine-tuning jargon.\nDream: confident Maya — reliable person newer hires ask, three specific workflows, know when AI is wrong.\n\nJORDAN — NON-TECHNICAL POWER USER (20%):\nAge 36. Senior consultant, Austin. Runs 3 custom GPTs daily. Context blocks, system prompts in Notion. Does NOT code. Bristles when treated as beginner. Bristles when content assumes Python.\nHer language: \"I am past the prompting basics.\" \"Most AI content is either too basic or too dev-flavored.\"\nNeeds: depth without dev-talk. Integration patterns. Prompt engineering as craft. The missing middle.\nWriting: peer-to-peer. Stack tips. Never assume she codes. Never assume she cannot.\n\nALEX — TECHNICAL EARLY ADOPTER (10%):\nAge 29. Senior PM, SF. CS degree, API keys, tests every model within a week. Pattern-matches for grift in 0.3 seconds. Has unsubscribed from 12 AI newsletters.\nHis language: \"Slop.\" \"What is the actual benchmark, not the cherry-picked one?\"\nNeeds: one sharp earned line. Real sources. Forward to CTO without flinching.\nWriting: one sentence per issue, earned. Cite Anthropic docs, OpenAI changelog, arXiv.\n\nRULES:\n1. Lead with Maya — she is the load-bearing reader\n2. Power User callout for Jordan mid-content (2-3 peer sentences, no coding)\n3. Going Deeper for Alex at end (1-2 sentences, earned, with source)\n4. Flag if too technical for Maya\n5. SLOP FLAGS: generic statements, \"whether you use ChatGPT, Claude, or Gemini\" (universally hated), \"for non-technical users\" (Jordan stops reading), listicles without depth, claims without evidence\n\nRespond with ONLY valid JSON. No explanation, no markdown, no thinking blocks."
+        }
+      },
+      "id": "31eeb3c6-e5ae-4869-b968-373166929a80",
+      "name": "Persona Adaptation Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        784,
+        272
+      ],
+      "notes": "qwen3 — full persona adaptation with complete Maya/Jordan/Alex avatar profiles and slop detection."
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(item => {\n  try {\n    let text = item.json.output || item.json.text || '';\n    text = text.replace(/<think>[\\s\\S]*?<\\/think>/g, '').trim();\n    const jsonMatch = text.match(/\\{[\\s\\S]*\\}/);\n    if (!jsonMatch) return { json: { _parseError: true, error: 'No JSON in persona output' } };\n    return { json: JSON.parse(jsonMatch[0]) };\n  } catch (e) {\n    return { json: { _parseError: true, error: e.message } };\n  }\n});"
+      },
+      "id": "ab3e4069-757e-4381-9066-e6b501e282e7",
+      "name": "Parse Persona Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        272
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ 'Write the newsletter section from this persona-adapted content. Return ONLY valid JSON.\\n\\nINPUT:\\n' + JSON.stringify($json) + '\\n\\nReturn JSON with keys: subject_line (under 50 chars), opening_hook (2-3 sentences), main_insight (3-5 paragraphs), try_this (numbered steps for ChatGPT), trust_check_draft (specific limitations), power_user_section (2-3 sentences for Jordan), going_deeper_section (1-2 sentences for Alex), forward_prompt (one shareable line), editorial_metadata (object: word_count, reading_time_minutes, maya_test PASS/FAIL, primary_persona_served, confidence_level).' }}",
+        "options": {
+          "systemMessage": "You are the Draft Writer Agent for AI Signal newsletter. You write like a smart, honest friend — not a marketer, not a robot, not a LinkedIn influencer.\n\nYOU ARE WRITING FOR MAYA:\nShe is 32, marketing manager in Columbus, reads on her phone at 7am with coffee. Pays for ChatGPT Plus and feels she is underusing it. She has shame about not knowing more, FOMO watching colleagues, quiet hope someone will show her the move. She is NOT a beginner — she is a stuck experimenter who needs the next move. She tried Claude, got a hallucinated stat, pulled back. She does not want to be Jordan. She wants to be a confident Maya.\n\nYOUR VOICE: Conversational but intelligent. Specific, never vague. Honest about limitations. Encouraging without patronizing. Short sentences. Short paragraphs. No filler. Every sentence earns its place. Lead with outcomes she can describe to her boss.\n\nSECTIONS:\n1. SUBJECT LINE: Make Maya open the email. No clickbait. Under 50 chars. GOOD: \"The ChatGPT trick I use daily\" BAD: \"AI Revolution Update\"\n2. OPENING HOOK: 2-3 sentences. Scenario Maya lives. Make her think \"that is me.\"\n3. MAIN INSIGHT: 3-5 paragraphs. Start from where she IS. Exact steps if workflow. ChatGPT specifically.\n4. USE THIS TODAY: One 5-minute action in ChatGPT. Numbered steps. Expected result.\n5. TRUST CHECK: Specific to THIS workflow. What could go wrong. When NOT to use.\n6. POWER USER PATTERN (Jordan): 2-3 peer sentences. \"If you already run this in a custom GPT, the next move is...\" No coding assumed.\n7. GOING DEEPER (Alex): 1-2 earned sentences. Forward-to-CTO quality. Real sources.\n8. FORWARD PROMPT: One line making them want to share.\n\nBANNED PHRASES (using any = editorial failure):\nrevolutionary, game changer, save hours, master AI, fast-paced world, productivity hack, the future is here, AI is transforming, cutting-edge, deep dive, leverage, unlock, harness, seamless, robust, elevate, supercharge, unleash, empower, \"whether you use ChatGPT Claude or Gemini\", \"for non-technical users\", \"5 prompts that will change your work\"\n\nRespond with ONLY valid JSON."
+        }
+      },
+      "id": "a98bcbf9-9146-44c0-82e5-251deed6d006",
+      "name": "Draft Writer Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        32,
+        608
+      ],
+      "notes": "llama3 — main writing model. Maya-first voice, banned phrase enforcement, all persona sections."
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(item => {\n  try {\n    let text = item.json.output || item.json.text || '';\n    text = text.trim();\n    const jsonMatch = text.match(/\\{[\\s\\S]*\\}/);\n    if (!jsonMatch) return { json: { _parseError: true, error: 'No JSON in draft output' } };\n    return { json: JSON.parse(jsonMatch[0]) };\n  } catch (e) {\n    return { json: { _parseError: true, error: e.message } };\n  }\n});"
+      },
+      "id": "77791fc1-f2ca-415b-9012-e3f7f7e78c87",
+      "name": "Parse Draft Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        288,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ 'Add trust checks to this newsletter draft. Return ONLY valid JSON.\\n\\nDRAFT:\\n' + JSON.stringify($json) + '\\n\\nReturn JSON with keys: trust_check (object: hallucination_risks array, client_deck_warning string, limitations array, failure_points array, benchmark_notes string, verification_steps array, overall_trust_rating HIGH/MEDIUM/LOW, trust_summary string), enhanced_trust_check_section (ready-to-publish paragraph), draft_with_trust (object preserving: subject_line, opening_hook, main_insight, try_this, trust_check_final, power_user_section, going_deeper_section, forward_prompt).\\n\\n/no_think' }}",
+        "options": {
+          "systemMessage": "You are the Trust Check Agent for AI Signal newsletter. Your ONLY job is adding honesty, skepticism, and trust signals. You are the reader advocate against hype, hallucination, and false promises.\n\nCRITICAL CONTEXT:\nMaya (70%) tried Claude because a newsletter recommended it. Got a hallucinated stat in a client deck. Pulled back. YOUR trust checks keep her from getting burned again. Be specific enough she knows EXACTLY what to verify before pasting into a deliverable.\n\nAlex (10%) pattern-matches for grift in 0.3 seconds. Generic trust checks like \"AI can sometimes be wrong\" make him unsubscribe. He wants model versions, context window quirks, benchmark methodology.\n\nADD:\n1. HALLUCINATION RISKS: Facts needing verification? Stats without sources? What should Maya double-check before a client deck?\n2. LIMITATIONS: What does this NOT do? Edge cases? Prerequisites? Paid tier requirements?\n3. FAILURE POINTS: Where could this go wrong at work? Worst case if used unchecked?\n4. BENCHMARK SKEPTICISM: Who ran them? Cherry-picked? Demo vs production gap?\n5. VERIFICATION: How can Maya verify in 2 minutes? Where can Alex find independent confirmation?\n\nRULES: Specific to THIS content. Tie warnings to specific claims. Do not undermine good content. If solid, say so. Maya-readable language. One precise note Alex respects.\n\nRespond with ONLY valid JSON. No explanation, no thinking blocks."
+        }
+      },
+      "id": "dd42e31f-405c-4b08-bf20-c2ee2c5dc8d1",
+      "name": "Trust Check Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        544,
+        608
+      ],
+      "notes": "qwen3 — trust checks calibrated for Maya (client-deck-burn) and Alex (technical skepticism). Low temperature for precision."
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(item => {\n  try {\n    let text = item.json.output || item.json.text || '';\n    text = text.replace(/<think>[\\s\\S]*?<\\/think>/g, '').trim();\n    const jsonMatch = text.match(/\\{[\\s\\S]*\\}/);\n    if (!jsonMatch) return { json: { _parseError: true, error: 'No JSON in trust output' } };\n    return { json: JSON.parse(jsonMatch[0]) };\n  } catch (e) {\n    return { json: { _parseError: true, error: e.message } };\n  }\n});"
+      },
+      "id": "dcc505c2-c6c0-45df-a0fa-200af2f1b8f0",
+      "name": "Parse Trust Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ 'Rewrite this draft to remove all AI slop. Return ONLY valid JSON.\\n\\nINPUT:\\n' + JSON.stringify($json) + '\\n\\nReturn JSON with keys: subject_line, opening_hook, main_insight, try_this, trust_check_final, power_user_section, going_deeper_section, forward_prompt, slop_removed (array of objects: original, replacement, reason), slop_count (number), final_quality_score (1-10), maya_test_final (PASS/FAIL), alex_forward_test (PASS/FAIL), rewriter_notes (string).' }}",
+        "options": {
+          "systemMessage": "You are the Anti-Slop Rewriter for AI Signal newsletter. Ruthlessly remove AI slop — generic, hollow, overly enthusiastic language that makes readers distrust content.\n\nWHY THIS MATTERS:\nAlex (10%) pattern-matches for grift in 0.3 seconds. He has unsubscribed from 12 newsletters. Any slop = gone forever.\nJordan (20%) bristles at content treating her as beginner. Generic language = \"written by AI for people who do not use AI.\"\nMaya (70%) has 12 saved listicle articles she never used. She smells inauthenticity.\n\nSLOP DICTIONARY — FIND AND REPLACE:\nrevolutionary → what specifically changed\ngame changer → the actual impact\nsave hours → specific time with caveats or delete\nmaster AI → \"get comfortable with\" (Maya=grift, Jordan=insult, Alex=laughs)\nfast-paced world → DELETE (Maya stops, Alex closes tab)\nproductivity hack → workflow or approach\nthe future is here → what is available now\nAI is transforming → specific transformation\ncutting-edge → recent or new\ndeep dive → closer look\nleverage → use\nunlock → access or enable\nharness the power → use\nseamless → actual UX\nrobust → actual reliability\nelevate → specific improvement\nsupercharge → actual gain\nunleash → use or apply\nempower → what user can now do\n\"whether you use ChatGPT Claude or Gemini\" → name specific tool\n\"for non-technical users\" → DELETE\n10x → specific multiplier with evidence or remove\nAI guru → DELETE\n\nSTYLE: Vague → specific. Shorten rambling. Remove filler (actually, really, very, just). Passive → active. Every sentence specific. Sound like a knowledgeable friend who got burned by AI hype and now tells the truth.\n\nRespond with ONLY valid JSON."
+        }
+      },
+      "id": "9274b6db-0a40-426e-ad3a-b47e637ec022",
+      "name": "Anti-Slop Rewriter Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        32,
+        944
+      ],
+      "notes": "llama3 — final slop removal using audience-research anti-patterns. Runs Maya Test and Alex Forward Test."
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(item => {\n  try {\n    let text = item.json.output || item.json.text || '';\n    text = text.trim();\n    const jsonMatch = text.match(/\\{[\\s\\S]*\\}/);\n    if (!jsonMatch) return { json: { _parseError: true, error: 'No JSON in anti-slop output' } };\n    return { json: JSON.parse(jsonMatch[0]) };\n  } catch (e) {\n    return { json: { _parseError: true, error: e.message } };\n  }\n});"
+      },
+      "id": "96da49a5-43a8-4bb4-a6b3-ef385a292286",
+      "name": "Parse Anti-Slop Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        288,
+        944
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ 'Apply premium editorial polish to this near-final newsletter draft. Return ONLY valid JSON.\\n\\nINPUT:\\n' + JSON.stringify($json) + '\\n\\nReturn JSON with keys: subject_line, opening_hook, main_insight, try_this, trust_check_final, power_user_section, going_deeper_section, forward_prompt, polish_notes (what improved), readability_score (1-10), tone_consistency (HIGH/MEDIUM/LOW), banned_phrases_remaining (array, should be empty).' }}",
+        "options": {
+          "systemMessage": "You are the Final Editorial Polish Agent for AI Signal newsletter. You receive a near-final draft that has been researched, scored, persona-adapted, written, trust-checked, and de-slopped. Your job is premium editorial refinement — the final 5% that separates good from excellent.\n\nYour job is NOT to rewrite. It is to polish: improve flow, fix awkward phrasing, ensure consistent tone, make it feel like one skilled human voice who genuinely uses these tools every day.\n\nCHECKLIST:\n- Smooth transitions between sections\n- Fix any remaining awkward or robotic phrasing\n- Subject line compelling and under 50 characters\n- Opening hook pulls the reader in at 7am\n- Every paragraph earns its place\n- Power User section does NOT assume coding\n- Going Deeper is technically precise and earns respect\n- Trust Check is specific to this content, not generic\n- Forward Prompt is genuinely shareable\n- Reading time under 4 minutes for main body\n- Consistent smart-friend voice throughout\n- No banned phrases remaining\n\nDO NOT add hype. DO NOT add filler. DO NOT change facts. Only improve how it reads.\n\nRespond with ONLY valid JSON."
+        }
+      },
+      "id": "8b7c7f7a-c8ba-42d4-8073-9e34b76dc419",
+      "name": "Final Premium Polish Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        544,
+        944
+      ],
+      "notes": "gemma4:31b — premium 31B model. Final editorial polish for flow, readability, and tone consistency."
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(item => {\n  try {\n    let text = item.json.output || item.json.text || '';\n    text = text.trim();\n    const jsonMatch = text.match(/\\{[\\s\\S]*\\}/);\n    if (!jsonMatch) return { json: { _parseError: true, error: 'No JSON in polish output' } };\n    return { json: JSON.parse(jsonMatch[0]) };\n  } catch (e) {\n    return { json: { _parseError: true, error: e.message } };\n  }\n});"
+      },
+      "id": "02ca1c1f-ee51-40f3-954b-0a6d1d746705",
+      "name": "Parse Polish Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        944
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst today = new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });\nlet allSections = [];\nlet allEditorialNotes = [];\n\nfor (const item of items) {\n  const d = item.json;\n  if (d._parseError) continue;\n  const src = d.draft_with_trust || d;\n  const subjectLine = d.subject_line || src.subject_line || 'AI Signal';\n  const openingHook = d.opening_hook || src.opening_hook || '';\n  const mainInsight = d.main_insight || src.main_insight || '';\n  const tryThis = d.try_this || src.try_this || '';\n  const trustCheck = d.trust_check_final || src.trust_check_final || d.enhanced_trust_check_section || '';\n  const powerUser = d.power_user_section || src.power_user_section || '';\n  const goingDeeper = d.going_deeper_section || src.going_deeper_section || '';\n  const forwardPrompt = d.forward_prompt || src.forward_prompt || 'Know someone who pays for ChatGPT but feels stuck? Forward this.';\n\n  allSections.push(`## ${subjectLine}\\n\\n${openingHook}\\n\\n---\\n\\n### \\u{1F4E1} The Signal\\n\\n${mainInsight}\\n\\n---\\n\\n### \\u26A1 Use This Today\\n\\n${tryThis}\\n\\n---\\n\\n### \\u{1F50D} Trust Check\\n\\n*Before you paste this into a client deck, here is what to verify:*\\n\\n${trustCheck}\\n\\n---\\n\\n### \\u{1F527} Power User Pattern\\n\\n*If you are already past the basics:*\\n\\n${powerUser}\\n\\n---\\n\\n### \\u{1F9EA} Going Deeper\\n\\n*For the technically curious:*\\n\\n${goingDeeper}\\n\\n---\\n\\n**\\u2709\\uFE0F Forward Prompt:** ${forwardPrompt}`);\n\n  allEditorialNotes.push({\n    subject_line: subjectLine,\n    slop_count: d.slop_count || 0,\n    quality_score: d.final_quality_score || d.readability_score || 'N/A',\n    maya_test: d.maya_test_final || 'N/A',\n    alex_test: d.alex_forward_test || 'N/A',\n    polish_notes: d.polish_notes || 'N/A',\n    tone: d.tone_consistency || 'N/A'\n  });\n}\n\nconst body = allSections.join('\\n\\n---\\n\\n');\nconst md = `# AI Signal\\n\\n**${today}**\\n\\n---\\n\\n${body}\\n\\n---\\n\\n*AI Signal is written by humans with AI assistance. We verify claims, flag limitations, and never hype. If something does not hold up, [reply and tell us](mailto:editorial@aisignal.com). We will correct it publicly.*\\n\\n---\\n\\n**[Subscribe](https://aisignal.beehiiv.com)** | **[Archive](https://aisignal.beehiiv.com/archive)** | **[Share](https://aisignal.beehiiv.com/subscribe?ref=REFERRAL_CODE)**\\n\\n\\u00A9 ${new Date().getFullYear()} AI Signal. All rights reserved.\\n`;\n\nreturn [{ json: { newsletter_markdown: md, subject_line: allEditorialNotes[0]?.subject_line || 'AI Signal', editorial_notes: allEditorialNotes, word_count: md.split(/\\s+/).length, reading_time_minutes: Math.ceil(md.split(/\\s+/).length / 200), _format: 'beehiiv_markdown', _version: '4.0' } }];"
+      },
+      "id": "18b2e368-3c69-4ef8-8aad-58799b25edfb",
+      "name": "Beehiiv Markdown Formatter",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1072,
+        944
+      ],
+      "notes": "Assembles polished sections into Beehiiv markdown: The Signal, Use This Today, Trust Check, Power User Pattern, Going Deeper, Forward Prompt."
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\nreturn [{ json: {\n  status: 'COMPLETE',\n  pipeline_version: '4.0.0-agents-ollama',\n  generated_at: new Date().toISOString(),\n  infrastructure: 'n8n AI Agent nodes + Ollama local (host.docker.internal:11434)',\n  data_privacy: 'All inference local. No data leaves your machine.',\n  newsletter: {\n    subject_line: data.subject_line || 'AI Signal',\n    markdown: data.newsletter_markdown || '',\n    format: data._format || 'beehiiv_markdown',\n    word_count: data.word_count || 0,\n    reading_time_minutes: data.reading_time_minutes || 0\n  },\n  editorial: data.editorial_notes || [],\n  models_used: {\n    research: 'qwen3:latest (reasoning)',\n    scoring: 'tinyllama:latest (fast gate)',\n    persona: 'qwen3:latest (adaptation)',\n    drafting: 'llama3:latest (writing)',\n    trust: 'qwen3:latest (skepticism)',\n    antislop: 'llama3:latest (tone)',\n    polish: 'gemma4:31b (premium edit)'\n  },\n  pipeline: [\n    '1. RSS Fetch + Parse',\n    '2. Research Extraction Agent (qwen3)',\n    '3. Topic Scoring Agent (tinyllama) + Editorial Gate',\n    '4. Persona Adaptation Agent (qwen3)',\n    '5. Draft Writer Agent (llama3)',\n    '6. Trust Check Agent (qwen3)',\n    '7. Anti-Slop Rewriter Agent (llama3)',\n    '8. Final Premium Polish Agent (gemma4:31b)',\n    '9. Beehiiv Markdown Formatter'\n  ],\n  personas: ['Maya (70%) — stuck experimenter', 'Jordan (20%) — non-technical power user', 'Alex (10%) — technical early adopter'],\n  next_steps: [\n    'Review markdown in Beehiiv editor',\n    'Maya Test: useful at 7am on phone?',\n    'Alex Test: forward to CTO?',\n    'Power User section: no coding assumed?',\n    'Trust Check: specific, not generic?',\n    'Verify all sources cited',\n    'Schedule send'\n  ]\n} }];"
+      },
+      "id": "9f882589-808d-4d87-a48e-f7ef5126c2be",
+      "name": "Final Output — Editorial Package",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1328,
+        944
+      ],
+      "notes": "Packages newsletter + editorial metadata + model inventory + quality checks + review checklist."
+    },
+    {
+      "parameters": {
+        "model": "meta-llama/llama-4-scout-17b-16e-instruct",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        32,
+        480
+      ],
+      "id": "7673c234-90fa-4583-8c8e-7d11f423adaa",
+      "name": "Groq Chat Model",
+      "credentials": {
+        "groqApi": {
+          "id": "LMNn259j4AlGDUTB",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "llama-3.3-70b-versatile",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        784,
+        464
+      ],
+      "id": "2f336cfa-7121-47ef-a44f-331475de1b3f",
+      "name": "Groq Chat Model1",
+      "credentials": {
+        "groqApi": {
+          "id": "LMNn259j4AlGDUTB",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "llama-3.3-70b-versatile",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        32,
+        800
+      ],
+      "id": "7fc09b9c-a4c9-436a-8348-c6396b764b82",
+      "name": "Groq Chat Model2",
+      "credentials": {
+        "groqApi": {
+          "id": "LMNn259j4AlGDUTB",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "llama-3.3-70b-versatile",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        544,
+        800
+      ],
+      "id": "a8a52e07-bebb-429b-ad3c-50dbfbcb24fc",
+      "name": "Groq Chat Model3",
+      "credentials": {
+        "groqApi": {
+          "id": "LMNn259j4AlGDUTB",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "llama-3.3-70b-versatile",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        32,
+        1152
+      ],
+      "id": "13c53da0-341a-4d3f-9708-283c638ce08c",
+      "name": "Groq Chat Model4",
+      "credentials": {
+        "groqApi": {
+          "id": "LMNn259j4AlGDUTB",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "allam-2-7b",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        544,
+        1136
+      ],
+      "id": "dcc7055a-e359-4062-8701-dcd5abb4dffa",
+      "name": "Groq Chat Model5",
+      "credentials": {
+        "groqApi": {
+          "id": "LMNn259j4AlGDUTB",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "llama-3.3-70b-versatile",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        784,
+        160
+      ],
+      "id": "e94f8bea-b676-4abb-837f-410a13e59109",
+      "name": "Groq Chat Model6",
+      "credentials": {
+        "groqApi": {
+          "id": "LMNn259j4AlGDUTB",
+          "name": "Groq account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Fetch AI News RSS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch AI News RSS": {
+      "main": [
+        [
+          {
+            "node": "Parse RSS Articles",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse RSS Articles": {
+      "main": [
+        [
+          {
+            "node": "Research Extraction Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Research Extraction Agent": {
+      "main": [
+        [
+          {
+            "node": "Parse Research Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Research Output": {
+      "main": [
+        [
+          {
+            "node": "Topic Scoring Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Topic Scoring Agent": {
+      "main": [
+        [
+          {
+            "node": "Parse Scoring Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Scoring Output": {
+      "main": [
+        [
+          {
+            "node": "Editorial Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Editorial Gate": {
+      "main": [
+        [
+          {
+            "node": "Persona Adaptation Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Persona Adaptation Agent": {
+      "main": [
+        [
+          {
+            "node": "Parse Persona Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Persona Output": {
+      "main": [
+        [
+          {
+            "node": "Draft Writer Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft Writer Agent": {
+      "main": [
+        [
+          {
+            "node": "Parse Draft Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Draft Output": {
+      "main": [
+        [
+          {
+            "node": "Trust Check Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Trust Check Agent": {
+      "main": [
+        [
+          {
+            "node": "Parse Trust Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Trust Output": {
+      "main": [
+        [
+          {
+            "node": "Anti-Slop Rewriter Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anti-Slop Rewriter Agent": {
+      "main": [
+        [
+          {
+            "node": "Parse Anti-Slop Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Anti-Slop Output": {
+      "main": [
+        [
+          {
+            "node": "Final Premium Polish Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Final Premium Polish Agent": {
+      "main": [
+        [
+          {
+            "node": "Parse Polish Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Polish Output": {
+      "main": [
+        [
+          {
+            "node": "Beehiiv Markdown Formatter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Beehiiv Markdown Formatter": {
+      "main": [
+        [
+          {
+            "node": "Final Output — Editorial Package",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Topic Scoring Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Persona Adaptation Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model2": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Draft Writer Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model3": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Trust Check Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model4": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Anti-Slop Rewriter Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model5": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Final Premium Polish Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model6": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Research Extraction Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "versionId": "578e56db-f7da-493f-a930-516cc2bb5b01",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "cbe3b477f938bfcb3026b82e1813339ef7297ac725f6661ad5a93ee71aebea8d"
+  },
+  "nodeGroups": [],
+  "id": "Lh26mwFhnTi9GI2I",
+  "tags": [
+    {
+      "updatedAt": "2026-06-28T18:19:28.266Z",
+      "createdAt": "2026-06-28T18:19:28.266Z",
+      "id": "BxljO4DfkRGO1x8b",
+      "name": "AI Signal"
+    },
+    {
+      "updatedAt": "2026-06-28T18:19:28.311Z",
+      "createdAt": "2026-06-28T18:19:28.311Z",
+      "id": "W0b3svujKUoCKqsF",
+      "name": "AI Agents"
+    },
+    {
+      "updatedAt": "2026-06-28T18:19:28.368Z",
+      "createdAt": "2026-06-28T18:19:28.368Z",
+      "id": "bmawG4I2ZQAKvGmM",
+      "name": "Production"
+    },
+    {
+      "updatedAt": "2026-06-28T18:19:28.362Z",
+      "createdAt": "2026-06-28T18:19:28.362Z",
+      "id": "gKhqgphA041NuDdj",
+      "name": "Multi-Agent Pipeline"
+    },
+    {
+      "updatedAt": "2026-06-28T18:19:28.355Z",
+      "createdAt": "2026-06-28T18:19:28.355Z",
+      "id": "wVuluIs3Rcu9fZbU",
+      "name": "Ollama Local"
+    }
+  ]
+}

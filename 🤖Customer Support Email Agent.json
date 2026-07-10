@@ -1,0 +1,690 @@
+{
+  "name": "🤖Customer Support Email Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {},
+        "options": {}
+      },
+      "id": "7242ff8c-4126-45ab-a9e8-ce71cc757164",
+      "name": "Gmail Trigger",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -1200,
+        544
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "94J2aCat2tH9l9Dh",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "48bb2e0c-15a8-4f10-bca7-4d1d67ac7296",
+              "name": "emailBody",
+              "value": "=={{ $json.text || $json.snippet || \"No email content\" }}",
+              "type": "string"
+            },
+            {
+              "id": "06a6a58d-58f8-42c7-a4d8-988d52565ec2",
+              "name": "threadID",
+              "value": "={{ $json.threadId }}",
+              "type": "string"
+            },
+            {
+              "id": "e9624de8-55ce-4ceb-a47b-26ce1028f57b",
+              "name": "from",
+              "value": "={{ $json.to.value[0].address }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7704b503-38b3-40ba-86fd-f03fffe88ad8",
+      "name": "Set Content",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -1056,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "=7326250850",
+        "text": "=Thread ID: {{ $('Set Content').item.json.threadID }}\nTo: {{ $('Gmail Trigger').item.json.from.value[0].address }}\nmessage: {{ $('Set Content').item.json.emailBody }}\n---\n{{ $('Customer Shayak').item.json.output }}\n---\nDraft mail has been created",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {}
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "Markdown"
+        }
+      },
+      "id": "271ede66-4459-44ef-a9a7-7c89ac165752",
+      "name": "Response",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        160,
+        0
+      ],
+      "webhookId": "9c6d0697-ee8c-4b10-8078-6a0ef463fd29"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{$json.customerSupport}}",
+                    "rightValue": "",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    },
+                    "id": "e12b2e9a-bea4-483b-a8f3-032ecbb7fd0b"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Customer Support"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "730d25bb-6856-4525-807e-7775a074c4a1",
+                    "leftValue": "={{$json.customerSupport}}",
+                    "rightValue": "",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "false",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Not Customer Support"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "dcd43eeb-7734-4d1d-97cc-53824939a8b2",
+      "name": "Customer Support?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        -320,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "model": "qwen3:latest",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        -304,
+        400
+      ],
+      "id": "60126e37-cdb5-4dc3-921c-aa61ffdc4b13",
+      "name": "Ollama Chat Model"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "llama3:latest",
+          "mode": "list",
+          "cachedResultName": "llama3:latest"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=here is the incoming email:  {{ $json.emailBody }}"
+            }
+          ]
+        },
+        "options": {
+          "system": "You are an email classifier.\n\nRead the email carefully.\n\nIf the email is about:\n\n* refunds\n* damaged products\n* customer complaints\n* order issues\n* shipping\n* payment problems\n* cancellation\n* technical support\n\nReturn:\n{\n\"customerSupport\": true\n}\n\nIf not related to customer support return:\n{\n\"customerSupport\": false\n}\n\nIMPORTANT:\nReturn ONLY JSON.\nNo extra text.\nNo explanation.\nNo markdown.\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.ollama",
+      "typeVersion": 1,
+      "position": [
+        -864,
+        544
+      ],
+      "id": "64d912ec-db28-47c3-b544-e3f43ceb214c",
+      "name": "customer support is it?? check",
+      "credentials": {
+        "ollamaApi": {
+          "id": "zcbMUcfljBc4hhmQ",
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $('Set Content').item.json.emailBody }}",
+        "options": {
+          "systemMessage": "=You are a professional customer support AI assistant.\n\nYour job:\n\n1. Read the customer email.\n2. Understand the issue.\n3. If needed, search customerSupportDocs for company policies.\n4. Create a professional email draft using createDraft.\n5. Give a short summary.\n\nRules:\n\n* Be polite and professional.\n* Keep replies clear and concise.\n* Show empathy for complaints or refund issues.\n* Never invent company policies.\n* Use customerSupportDocs only if necessary.\n* Never use empty search queries.\n* Always end with:\n  Kelly, Customer Support ABC Corp.\n\nReturn:\n\n1. Draft email\n2. Short summary\n"
+        }
+      },
+      "id": "058fef5b-469d-48ac-9df8-cc50b558fbf2",
+      "name": "Customer Shayak",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        -304,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "model": "qwen3:latest",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        1376,
+        640
+      ],
+      "id": "ec14cde3-2bc8-48a5-a1b5-84dd17290dcc",
+      "name": "Ollama Chat Model1"
+    },
+    {
+      "parameters": {
+        "name": "customerSupportDocs",
+        "description": "Search customer support policies using the customer's issue as the search query. Always provide a meaningful search query before using this tool."
+      },
+      "id": "0544ce1e-6407-4ba7-b006-b921c05912a8",
+      "name": "Vector Store Tool",
+      "type": "@n8n/n8n-nodes-langchain.toolVectorStore",
+      "typeVersion": 1,
+      "position": [
+        1104,
+        400
+      ],
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "model": "nomic-embed-text:latest"
+      },
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOllama",
+      "typeVersion": 1,
+      "position": [
+        912,
+        576
+      ],
+      "id": "6314b8cb-5fb0-47a7-9ee9-8b4b95d4978d",
+      "name": "Embeddings Ollama"
+    },
+    {
+      "parameters": {
+        "pineconeIndex": {
+          "__rl": true,
+          "value": "sample",
+          "mode": "list",
+          "cachedResultName": "sample"
+        },
+        "options": {
+          "pineconeNamespace": "customerSupport"
+        }
+      },
+      "id": "cdbff189-9864-4429-9d6e-e83f37bf7cfd",
+      "name": "Pinecone Vector Store",
+      "type": "@n8n/n8n-nodes-langchain.vectorStorePinecone",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "=7326250850",
+        "text": "=Thread ID: {{ $('Set Content').item.json.threadID }}\nTo: {{ $('Gmail Trigger').item.json.from.value[0].address }}\nmessage: {{ $('Set Content').item.json.emailBody }}\n---\n{{ $json.output }}\n---\nNot a coustomer support mail ",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {}
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "Markdown"
+        }
+      },
+      "id": "daedede7-79ee-4f89-91ef-3657d4202704",
+      "name": "Response1",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        560
+      ],
+      "webhookId": "9c6d0697-ee8c-4b10-8078-6a0ef463fd29"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $json.response || $json.text || $json.content;\n\nreturn [\n  {\n    json: JSON.parse(raw)\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -544,
+        544
+      ],
+      "id": "4a42f13c-4fcc-4b48-a76b-21034421e1d5",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "resource": "draft",
+        "subject": "=Re: Customer Support",
+        "message": "={{ $json.output }}",
+        "options": {
+          "sendTo": "={{ $('Gmail Trigger').item.json.from.value[0].address }}"
+        }
+      },
+      "id": "6d74852b-4b67-41c6-8b10-ab22d3b56fa8",
+      "name": "Create Approved Draft",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        128,
+        240
+      ],
+      "webhookId": "edf460aa-32aa-42d9-8c9b-4f81e52b113f",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "94J2aCat2tH9l9Dh",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1e_DMpMj0C50qCbMcregDJnI8gdMZecMeberHQ2twcc8",
+          "mode": "list",
+          "cachedResultName": "n8n email list",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1e_DMpMj0C50qCbMcregDJnI8gdMZecMeberHQ2twcc8/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1e_DMpMj0C50qCbMcregDJnI8gdMZecMeberHQ2twcc8/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Email": "={{ $('Gmail Trigger').item.json.from.value[0].address }}",
+            "Name": "={{ $('Gmail Trigger').item.json.from.value[0].name }}",
+            "Type": "=Customer"
+          },
+          "matchingColumns": [
+            "Name"
+          ],
+          "schema": [
+            {
+              "id": "Name",
+              "displayName": "Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Email",
+              "displayName": "Email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Type",
+              "displayName": "Type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        0,
+        0
+      ],
+      "id": "9313cbf2-db08-4bc4-8eaf-96969264a679",
+      "name": "Append row in sheet",
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "3u0TIua09MHhLB0f",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1e_DMpMj0C50qCbMcregDJnI8gdMZecMeberHQ2twcc8",
+          "mode": "list",
+          "cachedResultName": "n8n email list",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1e_DMpMj0C50qCbMcregDJnI8gdMZecMeberHQ2twcc8/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1e_DMpMj0C50qCbMcregDJnI8gdMZecMeberHQ2twcc8/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Email": "={{ $('Gmail Trigger').item.json.from.value[0].address }}",
+            "Name": "={{ $('Gmail Trigger').item.json.from.value[0].name }}",
+            "Type": "=not a Customer"
+          },
+          "matchingColumns": [
+            "Name"
+          ],
+          "schema": [
+            {
+              "id": "Name",
+              "displayName": "Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Email",
+              "displayName": "Email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Type",
+              "displayName": "Type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        0,
+        560
+      ],
+      "id": "21a4f52e-1382-462f-9ec0-92a853ff5e98",
+      "name": "Append row in sheet1",
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "3u0TIua09MHhLB0f",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "use this when you have a pdf with the coustomer support PDF\n",
+        "height": 480,
+        "width": 1040
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        736,
+        304
+      ],
+      "typeVersion": 1,
+      "id": "406eafef-e32d-429b-9fe1-2dfd95af3696",
+      "name": "Sticky Note"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Gmail Trigger": {
+      "main": [
+        [
+          {
+            "node": "Set Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Content": {
+      "main": [
+        [
+          {
+            "node": "customer support is it?? check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer Support?": {
+      "main": [
+        [
+          {
+            "node": "Customer Shayak",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Append row in sheet1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Customer Shayak",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "customer support is it?? check": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer Shayak": {
+      "main": [
+        [
+          {
+            "node": "Create Approved Draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Vector Store Tool",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings Ollama": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Pinecone Vector Store",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pinecone Vector Store": {
+      "ai_vectorStore": [
+        [
+          {
+            "node": "Vector Store Tool",
+            "type": "ai_vectorStore",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Customer Support?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Approved Draft": {
+      "main": [
+        [
+          {
+            "node": "Append row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append row in sheet": {
+      "main": [
+        [
+          {
+            "node": "Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append row in sheet1": {
+      "main": [
+        [
+          {
+            "node": "Response1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "versionId": "920f934f-db58-4277-9f5f-31488d3b4b8b",
+  "meta": {
+    "instanceId": "cbe3b477f938bfcb3026b82e1813339ef7297ac725f6661ad5a93ee71aebea8d"
+  },
+  "nodeGroups": [],
+  "id": "brQj8jky4GA9sBH6",
+  "tags": []
+}
